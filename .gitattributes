@@ -1,0 +1,5 @@
+* text=auto
+# The Pi needs Unix line endings, also when the files are checked out on Windows.
+*.sh text eol=lf
+pi/** text eol=lf
+*.bat text eol=crlf

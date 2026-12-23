@@ -1,0 +1,31 @@
+[package]
+name = "nightwire"
+version = "1.0.0"
+edition = "2021"
+description = "Tray app for the Windows PC: sends the mic and webcam to the Raspberry Pi"
+
+[[bin]]
+name = "nightwire"
+path = "src/main.rs"
+
+[dependencies]
+proto = { path = "../proto" }
+anyhow = "1"
+cpal = { version = "0.18", features = ["realtime"] }
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+socket2 = { version = "0.6.7", features = ["all"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

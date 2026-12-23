@@ -1,0 +1,6 @@
+# Build output
+target/
+
+# Personal: your settings and a log of your devices and network
+nightwire-settings.txt
+*.log

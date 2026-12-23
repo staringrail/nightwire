@@ -1,0 +1,12 @@
+[package]
+name = "nightwire-pi"
+version = "1.0.0"
+edition = "2021"
+description = "Runs on the Raspberry Pi: turns the Nightwire stream into a USB mic and webcam"
+
+# No outside crates on purpose: builds offline with the Rust that Debian ships.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
