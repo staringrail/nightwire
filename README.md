@@ -11,7 +11,7 @@ Use the microphone and webcam from your Windows PC on another computer, through 
 ┌─────────────┐   home network   ┌──────────────┐    USB-C    ┌───────────────┐
 │ mic, webcam │ ───────────────► │ nightwire-pi │ ──────────► │ Nightwire Mic │
 │  tray app   │ ◄─────────────── │              │  one cable  │ Nightwire Cam │
-└─────────────┘  "camera in use" └──────────────┘             └───────────────┘
+└─────────────┘  "Mac needs it"  └──────────────┘             └───────────────┘
 ```
 
 I have a good mic and webcam on my gaming PC and take calls on a MacBook in the same room. Nightwire connects the two without moving cables, and with nothing to install on the Mac.
@@ -20,10 +20,10 @@ I have a good mic and webcam on my gaming PC and take calls on a MacBook in the 
 
 - **Nothing to install on the receiving computer.** It sees a normal USB microphone and webcam, over the one cable that also powers the Pi.
 - **720p at 30 fps** all the way through, and uncompressed 48 kHz sound.
-- **The webcam turns on only when it's needed.** When an app on the Mac opens the camera, the PC's webcam starts. When the app closes it, the webcam and its light go off.
+- **The mic and webcam turn on only when they're needed.** When an app on the Mac opens one, the PC starts it. A few seconds after the app closes it, it goes off and nothing more is sent.
 - **Short delay.** Sound travels in 5 ms packets, and the Pi keeps looking for the shortest safe buffer.
 - **Handles Wi-Fi hiccups.** Every sound packet repeats the one before it, and lost pieces of a picture are sent again.
-- **A tray app** with separate switches for mic and webcam, a mic picker and start with Windows.
+- **A tray app** to allow or block the mic and webcam, a mic picker and start with Windows.
 - **Small.** Both programs are Rust, about 1 MB or less each.
 
 ## What you need
@@ -48,7 +48,7 @@ The [setup guide](docs/setup.md) goes step by step. Download and unpack the zip 
 
 The stream between the PC and the Pi is **not encrypted, and devices don't prove who they are**. Someone on the same network could watch or listen in. They could also pose as the Pi and switch on your mic and webcam. Use Nightwire only on a home network you trust, never on public, shared or office Wi-Fi.
 
-The two switches in the tray menu always win: when they are off, nothing can turn the devices on.
+The two switches in the tray menu always win: when a device is not allowed, nothing can turn it on.
 
 If the receiving computer belongs to your employer or school, check that their rules allow it.
 

@@ -18,14 +18,13 @@ const STARTUP: usize = 3;
 const STEADY: usize = 4;
 const LOG: usize = 5;
 const QUIT: usize = 6;
-const ON_DEMAND: usize = 7;
 const DEFAULT_MIC: usize = 100;
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_NAME: PCWSTR = w!("Nightwire");
 
 static STATE: OnceLock<Arc<State>> = OnceLock::new();
-static ICONS: OnceLock<[usize; 4]> = OnceLock::new();
+static ICONS: OnceLock<[usize; 5]> = OnceLock::new();
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 pub fn only_instance() -> bool {
@@ -85,25 +84,45 @@ fn icon(rgb: [u8; 3]) -> usize {
     unsafe { CreateIcon(None, N as i32, N as i32, 1, 32, mask.as_ptr(), px.as_ptr()) }.map_or(0, |i| i.0 as usize)
 }
 
+const BLOCKED: usize = 0;
+const WAITING: usize = 1;
+const STANDBY: usize = 2;
+const LIVE: usize = 3;
+const PROBLEM: usize = 4;
+/// In the order above. Only LIVE is green: it means the Mac can hear or see you.
+const COLORS: [[u8; 3]; 5] = [[130, 130, 130], [240, 180, 40], [90, 160, 240], [60, 200, 90], [230, 70, 60]];
+
 /// (icon number, one-line summary)
 fn status(st: &State) -> (usize, String) {
     let (mic, cam) = (st.mic_on.load(Relaxed), st.cam_on.load(Relaxed));
     if !mic && !cam {
-        return (0, "Paused: not sending".into());
+        return (BLOCKED, "Mic and webcam blocked".into());
     }
     if !st.connected.load(Relaxed) {
-        return (1, "Waiting for the Pi".into());
+        return (WAITING, "Waiting for the Pi".into());
     }
+    // Live from the moment a device is wanted until the last data has gone out.
+    let (packets, fps) = (st.mic_rate.load(Relaxed), st.cam_rate.load(Relaxed));
+    let mic_live = mic && (st.want_mic() || packets > 0);
+    let cam_live = cam && (st.want_cam() || fps > 0);
     let trouble = |on: bool, p: &std::sync::Mutex<String>| on && !p.lock().unwrap().is_empty();
     let (bad_mic, bad_cam) = (trouble(mic, &st.mic_problem), trouble(cam, &st.cam_problem));
-    let part = |on: bool, bad: bool, good: String| if !on { "off".into() } else if bad { "problem".into() } else { good };
-    let fps = st.cam_rate.load(Relaxed);
+    if !mic_live && !cam_live && !bad_mic && !bad_cam {
+        let blocked = if !mic { ", mic blocked" } else if !cam { ", webcam blocked" } else { "" };
+        return (STANDBY, format!("Standby, nothing is being sent{blocked}"));
+    }
+    let part = |on: bool, bad: bool, live: bool, good: String| match (on, bad, live) {
+        (false, ..) => "blocked".to_string(),
+        (_, true, _) => "problem".to_string(),
+        (.., false) => "standby".to_string(),
+        _ => good,
+    };
     let text = format!(
         "Mic {}, webcam {}",
-        part(mic, bad_mic, if st.mic_rate.load(Relaxed) > 0 { "on".into() } else { "starting".into() }),
-        part(cam, bad_cam, if !st.cam_needed() { "ready".into() } else if fps > 0 { format!("on ({fps} fps)") } else { "starting".into() }),
+        part(mic, bad_mic, mic_live, "LIVE".into()),
+        part(cam, bad_cam, cam_live, if fps > 0 { format!("LIVE ({fps} fps)") } else { "starting".into() }),
     );
-    (if bad_mic || bad_cam { 3 } else { 2 }, text)
+    (if bad_mic || bad_cam { PROBLEM } else { LIVE }, text)
 }
 
 fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -139,8 +158,8 @@ unsafe fn show_menu(hwnd: HWND, st: &State) -> windows::core::Result<()> {
         }
     }
     line()?;
-    item(menu, MIC, "Send microphone", st.mic_on.load(Relaxed))?;
-    item(menu, CAM, "Send webcam", st.cam_on.load(Relaxed))?;
+    item(menu, MIC, "Allow microphone", st.mic_on.load(Relaxed))?;
+    item(menu, CAM, "Allow webcam", st.cam_on.load(Relaxed))?;
     line()?;
     let mics = CreatePopupMenu()?;
     let chosen = st.mic_name.lock().unwrap().clone();
@@ -149,7 +168,6 @@ unsafe fn show_menu(hwnd: HWND, st: &State) -> windows::core::Result<()> {
         item(mics, DEFAULT_MIC + 1 + i, &m.replace('&', "&&"), chosen.as_ref() == Some(m))?;
     }
     AppendMenuW(menu, MF_POPUP, mics.0 as usize, w!("Microphone"))?;
-    item(menu, ON_DEMAND, "Webcam only when the Mac uses it", st.on_demand.load(Relaxed))?;
     item(menu, STEADY, "Keep 30 fps in dim light", st.steady_fps.load(Relaxed))?;
     item(menu, STARTUP, "Start with Windows", starts_with_windows())?;
     line()?;
@@ -167,13 +185,10 @@ unsafe fn show_menu(hwnd: HWND, st: &State) -> windows::core::Result<()> {
 unsafe fn clicked(hwnd: HWND, st: &State, id: usize) {
     let flip = |b: &AtomicBool| !b.fetch_xor(true, Relaxed);
     match id {
-        MIC => log(&format!("microphone switched {}", if flip(&st.mic_on) { "on" } else { "off" })),
-        CAM => log(&format!("webcam switched {}", if flip(&st.cam_on) { "on" } else { "off" })),
+        MIC => log(&format!("microphone {}", if flip(&st.mic_on) { "allowed" } else { "blocked" })),
+        CAM => log(&format!("webcam {}", if flip(&st.cam_on) { "allowed" } else { "blocked" })),
         STEADY => {
             flip(&st.steady_fps);
-        }
-        ON_DEMAND => {
-            flip(&st.on_demand);
         }
         STARTUP => return set_startup(!starts_with_windows()),
         LOG => {
@@ -235,8 +250,7 @@ pub fn run(st: Arc<State>) {
         set_startup(true); // keeps the path right if the folder was moved
     }
     let _ = STATE.set(st);
-    // paused, waiting, sending, problem
-    let _ = ICONS.set([[130, 130, 130], [240, 180, 40], [60, 200, 90], [230, 70, 60]].map(icon));
+    let _ = ICONS.set(COLORS.map(icon));
     let result = unsafe {
         (|| -> windows::core::Result<()> {
             let module = GetModuleHandleW(None)?;
@@ -247,7 +261,7 @@ pub fn run(st: Arc<State>) {
                 WINDOW_EX_STYLE(0), class.lpszClassName, w!("Nightwire"), WS_OVERLAPPED, 0, 0, 0, 0, None, None, Some(module.into()), None,
             )?;
             let _ = Shell_NotifyIconW(NIM_ADD, &tray_data(hwnd));
-            SetTimer(Some(hwnd), 1, 1000, None);
+            SetTimer(Some(hwnd), 1, 500, None);
             let mut m = MSG::default();
             while GetMessageW(&mut m, None, 0, 0).as_bool() {
                 let _ = TranslateMessage(&m);

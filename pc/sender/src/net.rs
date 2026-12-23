@@ -56,8 +56,8 @@ impl Net {
                     Ok((len, from)) => {
                         if let Some(name) = proto::decode_subscribe(&buf[..len]) {
                             n.seen(from.ip(), &name);
-                        } else if let Some((camera, _)) = proto::decode_in_use(&buf[..len]) {
-                            n.st.set_watched(camera);
+                        } else if let Some((camera, mic)) = proto::decode_in_use(&buf[..len]) {
+                            n.st.set_usage(camera, mic);
                         }
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(20)),
@@ -112,6 +112,7 @@ impl Net {
     fn seen(&self, ip: IpAddr, name: &str) {
         let mut p = self.peer.lock().unwrap();
         if p.is_none_or(|(old, _)| old != ip) {
+            self.st.forget_usage();
             log(&format!("connected to {name} at {ip}"));
         }
         *p = Some((ip, Instant::now()));
@@ -123,7 +124,7 @@ impl Net {
         if p.is_some_and(|(_, at)| at.elapsed() > GONE) {
             log("the Pi stopped answering; waiting for it");
             *p = None;
-            self.st.forget_watched();
+            self.st.forget_usage();
             self.st.connected.store(self.fixed.is_some(), Relaxed);
         }
     }

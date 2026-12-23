@@ -90,15 +90,19 @@ fn discovery(sock: UdpSocket) {
 }
 
 /// Asks for the stream once a second (in case broadcasts only work one way) and
-/// tells the PC whether the Mac is using the webcam, at once when that changes.
+/// tells the PC whether the Mac is using the mic and webcam, at once when that changes.
 fn subscribe(sock: UdpSocket, fixed: Option<IpAddr>, found: Arc<Mutex<Option<IpAddr>>>, cam: &'static video::Camera, st: Arc<audio::Stats>) {
     let (mut pkt, mut in_use) = (Vec::new(), Vec::new());
     proto::encode_subscribe(&mut pkt, NAME);
-    let (mut before, mut wait) = (false, 0u32);
+    let (mut before, mut wait) = ((false, false), 0u32);
     loop {
-        let now = cam.watched();
+        let now = (cam.watched(), st.listening.load(Relaxed));
         if now != before {
-            println!("camera: the Mac {} it", if now { "opened" } else { "closed" });
+            for (what, now, before) in [("camera", now.0, before.0), ("mic", now.1, before.1)] {
+                if now != before {
+                    println!("{what}: the Mac {} it", if now { "opened" } else { "closed" });
+                }
+            }
             (before, wait) = (now, 0);
         }
         if wait > 0 {
@@ -107,7 +111,7 @@ fn subscribe(sock: UdpSocket, fixed: Option<IpAddr>, found: Arc<Mutex<Option<IpA
             continue;
         }
         wait = 40;
-        proto::encode_in_use(&mut in_use, now, st.listening.load(Relaxed));
+        proto::encode_in_use(&mut in_use, now.0, now.1);
         let to = fixed.or(*found.lock().unwrap()).unwrap_or(Ipv4Addr::BROADCAST.into());
         for p in [&pkt, &in_use] {
             let _ = sock.send_to(p, (to, proto::AUDIO_PORT));

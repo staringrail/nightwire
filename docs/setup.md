@@ -53,7 +53,7 @@ If Windows blocks the microphone or webcam, turn on access for desktop apps unde
 
 1. Shut the Pi down with `sudo poweroff` and wait for the green light to stop.
 2. Connect the Pi's **USB-C port** to the Mac. The larger USB ports won't work for this. If macOS asks about the accessory, click **Allow**.
-3. After about a minute the tray icon turns green.
+3. After about a minute the tray icon turns blue.
 4. In Zoom, choose **Nightwire Mic** and **Nightwire Cam**. The picture is dark for about a second while the webcam starts.
 
 ## Every day
@@ -62,9 +62,10 @@ Plug the Pi in and give it about a minute. Before unplugging it, run `sudo power
 
 | Tray icon | Meaning |
 |---|---|
-| Green | connected |
+| Green | live: the mic or webcam is being sent |
+| Blue | standby: connected, nothing is being sent |
 | Amber | waiting for the Pi |
-| Grey | both switches off |
+| Grey | mic and webcam both blocked |
 | Red | a problem with the mic or webcam; the menu says which |
 
 ## Checking and changing things

@@ -8,13 +8,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub struct State {
-    /// The two switches in the tray menu.
+    /// The two "Allow" switches in the tray menu. Off = the Mac can't use it.
     pub mic_on: AtomicBool,
     pub cam_on: AtomicBool,
-    /// Open the webcam only while an app on the Mac is using it.
-    pub on_demand: AtomicBool,
-    /// What the Pi last said: None = nothing yet (or an older Pi version).
-    watched: Mutex<Option<Watched>>,
+    /// Open the device only while an app on the Mac is using it. Settings file only.
+    mic_on_demand: AtomicBool,
+    cam_on_demand: AtomicBool,
+    /// What the Pi last said about the Mac.
+    usage: Mutex<Usage>,
     /// Stop the webcam from halving its frame rate in dim light.
     pub steady_fps: AtomicBool,
     /// Part of a microphone's name; None = whatever Windows' default is.
@@ -34,14 +35,52 @@ pub struct State {
     fixed: Option<String>,
 }
 
-struct Watched {
+/// Whether the Mac is using one device.
+#[derive(Default)]
+struct Use {
     now: bool,
     last: Option<Instant>,
 }
 
-/// Keep the webcam open this long after the Mac closes it, so that switching
+struct Usage {
+    /// The Pi has reported at least once since it connected.
+    heard: bool,
+    since: Instant,
+    mic: Use,
+    cam: Use,
+}
+
+impl Usage {
+    fn new() -> Self {
+        Usage { heard: false, since: Instant::now(), mic: Use::default(), cam: Use::default() }
+    }
+
+    fn needed(&self, which: &Use) -> bool {
+        if !self.heard {
+            // Normally the report comes within a second. If it never does, its way
+            // here is blocked: better to send than to have no mic at all.
+            return self.since.elapsed() > NO_REPORT;
+        }
+        which.now || which.last.is_some_and(|t| t.elapsed() < LINGER)
+    }
+}
+
+impl Use {
+    fn set(&mut self, now: bool, what: &str) {
+        if self.now != now {
+            log(&format!("the Mac {} the {what}", if now { "opened" } else { "closed" }));
+        }
+        if now || self.now {
+            self.last = Some(Instant::now());
+        }
+        self.now = now;
+    }
+}
+
+/// Keep a device open this long after the Mac closes it, so that switching
 /// between windows or settings in Zoom doesn't restart it.
 const LINGER: Duration = Duration::from_secs(4);
+const NO_REPORT: Duration = Duration::from_secs(5);
 
 /// The folder with start-nightwire.bat, or else the folder of the .exe.
 pub fn home() -> &'static PathBuf {
@@ -95,8 +134,9 @@ impl State {
         State {
             mic_on: AtomicBool::new(on("microphone")),
             cam_on: AtomicBool::new(on("webcam")),
-            on_demand: AtomicBool::new(on("webcam_on_demand")),
-            watched: Mutex::new(None),
+            mic_on_demand: AtomicBool::new(on("microphone_on_demand")),
+            cam_on_demand: AtomicBool::new(on("webcam_on_demand")),
+            usage: Mutex::new(Usage::new()),
             steady_fps: AtomicBool::new(on("steady_fps")),
             mic_name: Mutex::new(get("microphone_name")),
             mics: Mutex::default(),
@@ -115,10 +155,11 @@ impl State {
     pub fn save(&self) {
         let w = |b: &AtomicBool| if b.load(Relaxed) { "on" } else { "off" };
         let text = format!(
-            "microphone={}\nwebcam={}\nwebcam_on_demand={}\nsteady_fps={}\nmicrophone_name={}\npi_address={}\n",
+            "microphone={}\nwebcam={}\nmicrophone_on_demand={}\nwebcam_on_demand={}\nsteady_fps={}\nmicrophone_name={}\npi_address={}\n",
             w(&self.mic_on),
             w(&self.cam_on),
-            w(&self.on_demand),
+            w(&self.mic_on_demand),
+            w(&self.cam_on_demand),
             w(&self.steady_fps),
             self.mic_name.lock().unwrap().as_deref().unwrap_or(""),
             self.fixed.as_deref().unwrap_or(""),
@@ -132,35 +173,36 @@ impl State {
         self.fixed.clone()
     }
 
-    /// Devices are opened only while their switch is on and the Pi is there, so
-    /// the webcam light is off whenever nothing is being sent.
+    /// Devices are opened only while they are allowed, the Pi is there and the Mac
+    /// is using them. Otherwise nothing is recorded or sent.
     pub fn want_mic(&self) -> bool {
-        self.mic_on.load(Relaxed) && self.connected.load(Relaxed)
+        self.mic_on.load(Relaxed) && self.connected.load(Relaxed) && self.mic_needed()
     }
     pub fn want_cam(&self) -> bool {
         self.cam_on.load(Relaxed) && self.connected.load(Relaxed) && self.cam_needed()
     }
 
-    /// The Mac is using the webcam, or we can't tell, or the user wants it always on.
+    /// The Mac is using it, or we can't tell, or the settings file says always on.
+    pub fn mic_needed(&self) -> bool {
+        let u = self.usage.lock().unwrap();
+        !self.mic_on_demand.load(Relaxed) || u.needed(&u.mic)
+    }
     pub fn cam_needed(&self) -> bool {
-        !self.on_demand.load(Relaxed)
-            || self.watched.lock().unwrap().as_ref().is_none_or(|w| w.now || w.last.is_some_and(|t| t.elapsed() < LINGER))
+        let u = self.usage.lock().unwrap();
+        !self.cam_on_demand.load(Relaxed) || u.needed(&u.cam)
     }
 
-    pub fn set_watched(&self, now: bool) {
-        let mut g = self.watched.lock().unwrap();
-        let w = g.get_or_insert(Watched { now: false, last: None });
-        if w.now != now {
-            log(&format!("the Mac {} the webcam", if now { "opened" } else { "closed" }));
-        }
-        if now || w.now {
-            w.last = Some(Instant::now());
-        }
-        w.now = now;
+    /// The Pi's report on what the Mac is using.
+    pub fn set_usage(&self, cam: bool, mic: bool) {
+        let mut u = self.usage.lock().unwrap();
+        u.heard = true;
+        u.cam.set(cam, "webcam");
+        u.mic.set(mic, "microphone");
     }
 
-    pub fn forget_watched(&self) {
-        *self.watched.lock().unwrap() = None;
+    /// The Pi came or went: wait for a new report.
+    pub fn forget_usage(&self) {
+        *self.usage.lock().unwrap() = Usage::new();
     }
 }
 
@@ -190,4 +232,40 @@ pub fn start_rate_meter(st: Arc<State>) {
             (p0, f0) = (p, f);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ago(d: Duration) -> Instant {
+        Instant::now().checked_sub(d).unwrap()
+    }
+
+    #[test]
+    fn devices_follow_the_mac() {
+        let st = State::load();
+        st.connected.store(true, Relaxed);
+        assert!(!st.want_mic() && !st.want_cam()); // just connected, no report yet
+        st.set_usage(false, false);
+        assert!(!st.want_mic() && !st.want_cam());
+        st.set_usage(false, true);
+        assert!(st.want_mic() && !st.want_cam());
+        st.set_usage(true, false);
+        assert!(st.want_mic() && st.want_cam()); // the mic lingers a moment
+        st.usage.lock().unwrap().mic.last = Some(ago(LINGER));
+        assert!(!st.want_mic() && st.want_cam());
+        st.cam_on.store(false, Relaxed);
+        assert!(!st.want_cam()); // blocked wins, at once
+    }
+
+    #[test]
+    fn sends_if_reports_never_arrive() {
+        let st = State::load();
+        st.connected.store(true, Relaxed);
+        st.usage.lock().unwrap().since = ago(NO_REPORT + Duration::from_secs(1));
+        assert!(st.want_mic() && st.want_cam());
+        st.forget_usage();
+        assert!(!st.want_mic());
+    }
 }

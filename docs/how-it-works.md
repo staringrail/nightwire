@@ -9,7 +9,7 @@
 - Sound is raw 16-bit PCM in 5 ms packets. Each packet repeats the previous one, so a single loss is repaired without asking for anything.
 - Pictures are JPEGs in 1,400-byte pieces. If some are missing, the Pi asks for exactly those.
 - The PC and the Pi find each other by broadcast.
-- The Pi says when the Mac opens or closes the camera, and the PC switches the webcam to match.
+- The Pi says when the Mac opens or closes the mic or camera, and the PC switches its own to match.
 
 **The Pi** uses its USB-C port as a device instead of a host. Linux calls this a USB gadget: two standard kernel drivers, `uvc` for the webcam and `uac2` for the microphone, appear as one device. `nightwire-pi` feeds them.
 

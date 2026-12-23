@@ -66,6 +66,12 @@ impl Playout {
         Playout { auto, primed: false, lowest_left: usize::MAX, played: 0, hold: 0, backoff: 6, silent: 0, before: (0, 0, 0) }
     }
 
+    /// The Mac stopped listening: next time, fill up first as on a fresh start.
+    /// Running dry then is expected, not a dropout.
+    pub fn rest(&mut self) {
+        self.primed = false;
+    }
+
     pub fn pull(&mut self, q: &mut VecDeque<f32>, out: &mut [f32], stats: &Stats) {
         let target = stats.target.load(Relaxed);
         // After a Wi-Fi stall packets arrive in a burst; anything beyond this is
@@ -246,6 +252,7 @@ pub fn usb_loop(device: String, queue: Queue, auto: bool, usb_ms: f64, stats: Ar
         }
         last_error.clear();
         let mut playout = Playout::new(auto);
+        let (mut blocks, mut packets) = (0u32, 0u64);
         loop {
             let target = stats.target.load(Relaxed);
             match unsafe { rl_audio_wait(pcm, 100) } {
@@ -256,11 +263,17 @@ pub fn usb_loop(device: String, queue: Queue, auto: bool, usb_ms: f64, stats: Ar
                 0 => {
                     // No app on the Mac has the mic open (or we just recovered from
                     // a hiccup). Keep only fresh sound for when it returns.
+                    playout.rest();
+                    blocks = 0;
+                    let seen = stats.packets.load(Relaxed);
                     let mut q = queue.lock().unwrap();
-                    if q.len() > target {
+                    if seen == packets {
+                        q.clear(); // the PC stopped sending; this is from last time
+                    } else if q.len() > target {
                         let extra = q.len() - target;
                         q.drain(..extra);
                     }
+                    packets = seen;
                     stats.fill.store(target as u64, Relaxed);
                     stats.listening.store(false, Relaxed);
                     continue;
@@ -276,7 +289,11 @@ pub fn usb_loop(device: String, queue: Queue, auto: bool, usb_ms: f64, stats: Ar
                 eprintln!("audio: {}; reopening", error_text(n as c_int));
                 break;
             }
-            stats.listening.store(true, Relaxed);
+            // The first four only fill the driver's buffer; after that, someone is taking them.
+            blocks = blocks.saturating_add(1);
+            if blocks > 4 {
+                stats.listening.store(true, Relaxed);
+            }
         }
         stats.listening.store(false, Relaxed);
         unsafe { rl_audio_close(pcm) };
@@ -362,6 +379,24 @@ mod tests {
                 assert!(under <= 6 && avg < most);
             }
         }
+    }
+
+    #[test]
+    fn a_new_call_starts_without_a_dropout() {
+        let (stats, mut q, mut p, mut out) = (Stats::default(), VecDeque::new(), Playout::new(true), [0f32; 96]);
+        stats.target.store(8 * MS, Relaxed);
+        q.extend([0.1; 20 * MS]);
+        p.pull(&mut q, &mut out, &stats);
+        // The Mac closes the mic, the PC stops, and later the Mac opens it again.
+        p.rest();
+        q.clear();
+        for _ in 0..50 {
+            p.pull(&mut q, &mut out, &stats);
+            assert_eq!(out, [0.0; 96]);
+        }
+        q.extend([0.1; 8 * MS]);
+        p.pull(&mut q, &mut out, &stats);
+        assert_eq!((out[0], stats.underruns.load(Relaxed), stats.target.load(Relaxed)), (0.1, 0, 8 * MS));
     }
 
     #[test]

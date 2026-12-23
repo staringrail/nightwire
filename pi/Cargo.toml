@@ -1,6 +1,6 @@
 [package]
 name = "nightwire-pi"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Runs on the Raspberry Pi: turns the Nightwire stream into a USB mic and webcam"
 

@@ -35,14 +35,8 @@ fn mic_loop(st: Arc<State>, net: Arc<Net>) {
     let broken = Arc::new(AtomicBool::new(false));
     let mut last_look = None::<Instant>;
     loop {
-        // Every 2 s: refresh the menu's list and notice a changed default mic.
+        // Every 2 s: notice a changed default mic and refresh the menu's list.
         let look = last_look.is_none_or(|t| t.elapsed() > Duration::from_secs(2));
-        if look {
-            last_look = Some(Instant::now());
-            if let Ok(devs) = cpal::default_host().input_devices() {
-                *st.mics.lock().unwrap() = devs.map(|d| name(&d)).collect();
-            }
-        }
         if !st.want_mic() {
             if open.take().is_some() {
                 log("mic: off");
@@ -68,7 +62,14 @@ fn mic_loop(st: Arc<State>, net: Arc<Net>) {
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(100));
+        // After opening the mic, because listing devices is slow and the Mac may be waiting.
+        if look {
+            last_look = Some(Instant::now());
+            if let Ok(devs) = cpal::default_host().input_devices() {
+                *st.mics.lock().unwrap() = devs.map(|d| name(&d)).collect();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
